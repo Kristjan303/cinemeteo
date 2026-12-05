@@ -1,6 +1,6 @@
 """
 Projekti teema: CineMeteo - Ilmast sõltuv meediaplaneerija
-Autorid: Kristjan-Even Puusepp ja projektikaaslane
+Autorid: Kristjan-Even Puusepp ja Karl Markus Vaher
 Allikad: Flet UI Docs (flet.dev), SQLite ametlik dokumentatsioon, TMDB API
 Kirjeldus: Rakenduse alguspunkt koos lokaalse andmebaasi ja TMDB reaalajas otsingu testimisega.
 """
@@ -131,15 +131,14 @@ def main(page: ft.Page):
         ],
     )
 
-    nimekiri_kontainer = ft.Column(spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
-
     def varskenda_nimekirja():
         """Loeb andmebaasist kirjed ja renderdab nimekirja."""
-        nimekiri_kontainer.controls.clear()
         kirjed = loe_meedia_nimekiri(staatus_filter=filter_staatus.value)
 
+        nimekirja_kaardid = []
+
         if not kirjed:
-            nimekiri_kontainer.controls.append(
+            nimekirja_kaardid.append(
                 ft.Text("Ühtegi salvestatud kirjet ei leitud.", italic=True, color=ft.Colors.GREY_500)
             )
         else:
@@ -260,9 +259,30 @@ def main(page: ft.Page):
                         content=ft.Container(padding=12, content=peamine_rida)
                     )
 
-                nimekiri_kontainer.controls.append(kaardike)
+                nimekirja_kaardid.append(kaardike)
 
-        page.update()
+        # Loome iga värskendusega uue Column-komponendi.
+        uus_kontainer = ft.Column(controls=nimekirja_kaardid, spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
+
+        # Asendame terve nimekirja vaate, mitte üksikud kaardid.
+        uus_nimekirja_vaade = ft.Column(
+            controls=[
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    controls=[
+                        ft.Text(
+                            "Minu salvestatud vaatamisjärg:", 
+                            size=16, 
+                            weight=ft.FontWeight.W_500),
+                        filter_staatus,
+                    ],
+                ),
+                uus_kontainer,
+            ],
+            expand=True,
+        )
+
+        tab_valitud_sisu.content = uus_nimekirja_vaade
 
     def vajuta_ep_toggle(episode_id, on_vaadatud):
         toggle_episood_vaadatud(episode_id, on_vaadatud)
@@ -289,20 +309,6 @@ def main(page: ft.Page):
             avatud_dropdownid.discard(item_id)
 
     filter_staatus.on_change = lambda _: varskenda_nimekirja()
-
-    tab_nimekiri_sisu = ft.Column(
-        controls=[
-            ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    ft.Text("Minu salvestatud vaatamisjärg:", size=16, weight=ft.FontWeight.W_500),
-                    filter_staatus,
-                ],
-            ),
-            nimekiri_kontainer,
-        ],
-        expand=True,
-    )
 
     # ==========================================
     # 2. TAB: TMDB OTSING JA VISUAALNE TAGASISIDE
@@ -337,7 +343,9 @@ def main(page: ft.Page):
             )
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' lisatud nimekirja!"))
             page.snack_bar.open = True
-            varskenda_nimekirja()
+            if "nimekiri" in vaadete_lüliti.selected:
+                varskenda_nimekirja()
+            page.update()
         except Exception:
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' on juba sinu nimekirjas!"))
             page.snack_bar.open = True
@@ -441,13 +449,12 @@ def main(page: ft.Page):
     )
 
     # --- PÕHILEHE VAATED JA VAATEVAHETUS ---
-    tab_valitud_sisu = ft.Container(content=tab_nimekiri_sisu, expand=True)
+    tab_valitud_sisu = ft.Container(expand=True)
 
     def vaheta_vaade(e):
         """Vahetab aktiivset vaadet SegmentedButtoni valiku järgi."""
         valik = e.control.selected or []
         if "nimekiri" in valik:
-            tab_valitud_sisu.content = tab_nimekiri_sisu
             varskenda_nimekirja()
         elif "otsing" in valik:
             tab_valitud_sisu.content = tab_otsing_sisu
