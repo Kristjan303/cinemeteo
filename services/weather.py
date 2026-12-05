@@ -11,23 +11,19 @@ from config import WEATHER_API_KEY, DEFAULT_CITY
 
 
 def tuvasta_asukoht_ip_kaudu():
-    """Tuvastab kasutaja ligikaudse asukoha IP-aadressi järgi.
-
-    Tagastab:
-        tuple[str, float, float]: (linn, laiuskraad, pikkuskraad)
-    """
+    """Tuvastab kasutaja ligikaudse asukoha IP-aadressi järgi."""
     try:
         res = requests.get("http://ip-api.com/json/", timeout=4)
-        if res.status_code == 200:
-            andmed = res.json()
-            linn = andmed.get("city") or DEFAULT_CITY
-            lat = andmed.get("lat", 58.38)
-            lon = andmed.get("lon", 26.72)
-            return linn, lat, lon
+        if res.status_code != 200:
+            raise RuntimeError(f"IP-asukoha päring ebaõnnestus (HTTP {res.status_code}).")
+        andmed = res.json()
+        if andmed.get("status") == "fail":
+            raise RuntimeError(f"IP-asukohta ei leitud: {andmed.get('message', 'teadmata viga')}.")
+        return andmed.get("city") or DEFAULT_CITY, andmed["lat"], andmed["lon"]
+    except RuntimeError:
+        raise
     except Exception as e:
-        print(f"IP-asukoha tuvastuse tõrge: {e}")
-
-    return DEFAULT_CITY, 58.38, 26.72
+        raise RuntimeError(f"IP-asukoha tuvastamise viga: {e}") from e
 
 
 def _maarata_paev_voi_oo(dt_epoch: int, sunrise: int, sunset: int) -> str:
@@ -79,19 +75,11 @@ def _paringu_varuvariant_open_meteo(lat: float, lon: float, linn: str) -> dict:
                 "description": f"{kategooria} ({'päev' if is_day else 'öö'})",
                 "icon_url": None,
             }
+        raise RuntimeError(f"Open-Meteo päring ebaõnnestus (HTTP {res.status_code}).")
+    except RuntimeError:
+        raise
     except Exception as e:
-        print(f"Open-Meteo varupäringu tõrge: {e}")
-
-    return {
-        "city": linn,
-        "temp": 18.0,
-        "condition": "Clear",
-        "wind_speed": 3.0,
-        "day_night": "päev",
-        "is_day": True,
-        "description": "Selge (vaikimisi)",
-        "icon_url": None,
-    }
+        raise RuntimeError(f"Open-Meteo ühenduse viga: {e}") from e
 
 
 def loe_ilmastik(linn: str = None, lat: float = None, lon: float = None) -> dict:
@@ -115,8 +103,10 @@ def loe_ilmastik(linn: str = None, lat: float = None, lon: float = None) -> dict
         linn, lat, lon = tuvasta_asukoht_ip_kaudu()
 
     # 2. Kontrollime OpenWeatherMap API võtme olemasolu
-    if not WEATHER_API_KEY:
-        return _paringu_varuvariant_open_meteo(lat or 58.38, lon or 26.72, linn or DEFAULT_CITY)
+    if not WEATHER_API_KEY or WEATHER_API_KEY == "test_key":
+        if lat is None or lon is None:
+            raise RuntimeError("Linna otsinguks on vaja kehtivat WEATHER_API_KEY võtit.")
+        return _paringu_varuvariant_open_meteo(lat, lon, linn or DEFAULT_CITY)
 
     # 3. Teeme päringu OpenWeatherMapi
     url = "https://api.openweathermap.org/data/2.5/weather"
@@ -135,8 +125,7 @@ def loe_ilmastik(linn: str = None, lat: float = None, lon: float = None) -> dict
     try:
         res = requests.get(url, params=params, timeout=5)
         if res.status_code != 200:
-            # Tõrke korral kasutame võtmevaba varuvarianti
-            return _paringu_varuvariant_open_meteo(lat or 58.38, lon or 26.72, linn or DEFAULT_CITY)
+            raise RuntimeError(f"OpenWeatherMap viga (HTTP {res.status_code}) asukohale '{linn}'.")
 
         data = res.json()
         w_main = data.get("weather", [{}])[0]
@@ -151,7 +140,7 @@ def loe_ilmastik(linn: str = None, lat: float = None, lon: float = None) -> dict
 
         # Kaardistame ja normaliseerime põhikategooria
         raw_condition = w_main.get("main", "Clouds")
-        if raw_condition in ("Drizzle", "Mist", "Rain"):
+        if raw_condition in ("Drizzle", "Rain"):
             norm_condition = "Rain"
         elif raw_condition in ("Snow",):
             norm_condition = "Snow"
@@ -173,6 +162,7 @@ def loe_ilmastik(linn: str = None, lat: float = None, lon: float = None) -> dict
             "icon_url": f"https://openweathermap.org/img/wn/{icon_code}@2x.png" if icon_code else None,
         }
 
+    except RuntimeError:
+        raise
     except Exception as e:
-        print(f"Ilma pärimisel tekkis erind: {e}")
-        return _paringu_varuvariant_open_meteo(lat or 58.38, lon or 26.72, linn or DEFAULT_CITY)
+        raise RuntimeError(f"Ilma pärimisel tekkis viga: {e}") from e

@@ -1,22 +1,23 @@
 """
 Projekti teema: CineMeteo - Ilmast sõltuv meediaplaneerija
-Autorid: Kristjan-Even Puusepp ja projektikaaslane
+Autorid: Kristjan ja Karl Markus
 Allikad: Flet UI Docs (flet.dev), SQLite ametlik dokumentatsioon, TMDB API
 Kirjeldus: Rakenduse alguspunkt koos lokaalse andmebaasi ja TMDB reaalajas otsingu testimisega.
 """
-
+import sqlite3
 import flet as ft
 from database import (
     init_db,
     lisa_meedia,
     loe_meedia_nimekiri,
     uuenda_meedia_staatust,
+    uuenda_meedia_hinnet,
     kustuta_meedia,
     loe_hooajad_ja_episoodid,
     toggle_episood_vaadatud,
     margi_terve_hooaeg_vaadatuks,
 )
-from services.tmdb import otsi_meediat_tmdb, lae_sarja_struktuur_tmdb
+from services.tmdb import otsi_meediat_tmdb, lae_sarja_struktuur_tmdb, EMOTSIOONID, soovita_meediat_tmdb
 from services.weather import loe_ilmastik
 
 
@@ -30,8 +31,11 @@ def main(page: ft.Page):
 
     init_db()
 
+    hetke_ilm = None
+    valitud_emotsioonid = []
+
     # ==========================================
-    # ILMASTIKURIBI (Task: Reaalajas ilmastik)
+    # ILMASTIKU- JA EMOTSIOONIRIBA (ainult TMDB Otsing)
     # ==========================================
     ilm_tekst = ft.Text("Laen ilmateadet...", size=14, weight=ft.FontWeight.W_500)
     ilm_detailid = ft.Text("", size=12, color=ft.Colors.GREY_400)
@@ -39,37 +43,52 @@ def main(page: ft.Page):
     linna_otsing = ft.TextField(
         hint_text="Muuda linna...",
         dense=True,
-        width=150,
+        width=125,
         content_padding=8,
     )
 
     def uuenda_ilmavaadet(linna_nimi=None):
         """Pärib ilmateate ja uuendab päiseriba."""
-        andmed = loe_ilmastik(linn=linna_nimi)
+        nonlocal hetke_ilm
+        try:
+            andmed = loe_ilmastik(linn=linna_nimi)
+            hetke_ilm = andmed
 
-        # Valime sobiva Flet ikooni vastavalt normaliseeritud kategooriale ja päevale/ööle
-        cond = andmed["condition"]
-        is_day = andmed["is_day"]
+            # Valime sobiva Flet ikooni vastavalt normaliseeritud kategooriale ja päevale/ööle
+            cond = andmed["condition"]
+            is_day = andmed["is_day"]
 
-        if cond == "Clear":
-            ilm_ikoon.name = ft.Icons.WB_SUNNY if is_day else ft.Icons.NIGHTLIGHT_ROUND
-            ilm_ikoon.color = ft.Colors.AMBER_400 if is_day else ft.Colors.INDIGO_200
-        elif cond == "Rain":
-            ilm_ikoon.name = ft.Icons.WATER_DROP
-            ilm_ikoon.color = ft.Colors.LIGHT_BLUE_400
-        elif cond == "Snow":
-            ilm_ikoon.name = ft.Icons.AC_UNIT
-            ilm_ikoon.color = ft.Colors.CYAN_200
-        elif cond == "Thunderstorm":
-            ilm_ikoon.name = ft.Icons.FLASH_ON
-            ilm_ikoon.color = ft.Colors.DEEP_PURPLE_200
-        else:
-            ilm_ikoon.name = ft.Icons.CLOUD
-            ilm_ikoon.color = ft.Colors.GREY_300
+            if cond == "Clear":
+                ilm_ikoon.name = ft.Icons.WB_SUNNY if is_day else ft.Icons.NIGHTLIGHT_ROUND
+                ilm_ikoon.color = ft.Colors.AMBER_400 if is_day else ft.Colors.INDIGO_200
+            elif cond == "Rain":
+                ilm_ikoon.name = ft.Icons.WATER_DROP
+                ilm_ikoon.color = ft.Colors.LIGHT_BLUE_400
+            elif cond == "Snow":
+                ilm_ikoon.name = ft.Icons.AC_UNIT
+                ilm_ikoon.color = ft.Colors.CYAN_200
+            elif cond == "Thunderstorm":
+                ilm_ikoon.name = ft.Icons.FLASH_ON
+                ilm_ikoon.color = ft.Colors.DEEP_PURPLE_200
+            else:
+                ilm_ikoon.name = ft.Icons.CLOUD
+                ilm_ikoon.color = ft.Colors.GREY_300
 
-        ilm_tekst.value = f"{andmed['city']}: {andmed['temp']}°C, {andmed['condition']}"
-        ilm_detailid.value = f"Tuul: {andmed['wind_speed']} m/s | Aeg: {andmed['day_night'].capitalize()}"
+            ilm_tekst.value = f"{andmed['city']}: {andmed['temp']}°C, {andmed['condition']}"
+            ilm_tekst.color = None
+            ilm_detailid.value = f"Tuul: {andmed['wind_speed']} m/s | Aeg: {andmed['day_night'].capitalize()}"
+            ilm_detailid.color = ft.Colors.GREY_400
+        except Exception as e:
+            hetke_ilm = None
+            ilm_ikoon.name = ft.Icons.ERROR_OUTLINE
+            ilm_ikoon.color = ft.Colors.RED_400
+            ilm_tekst.value = "Ilmateate laadimine ebaõnnestus"
+            ilm_tekst.color = ft.Colors.RED_300
+            ilm_detailid.value = str(e)
+            ilm_detailid.color = ft.Colors.RED_200
+
         page.update()
+        varskenda_soovitusi()
 
     def vajuta_uuenda_linn(_):
         if linna_otsing.value.strip():
@@ -79,6 +98,7 @@ def main(page: ft.Page):
     linna_otsing.on_submit = vajuta_uuenda_linn
 
     ilma_kontainer = ft.Container(
+        expand=1,
         padding=ft.Padding(12, 8, 12, 8),
         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
         border_radius=8,
@@ -89,10 +109,12 @@ def main(page: ft.Page):
                 ft.Row(
                     spacing=10,
                     vertical_alignment="center",
+                    expand=True,
                     controls=[
                         ilm_ikoon,
                         ft.Column(
                             spacing=1,
+                            expand=True,
                             controls=[
                                 ilm_tekst,
                                 ilm_detailid,
@@ -101,7 +123,7 @@ def main(page: ft.Page):
                     ],
                 ),
                 ft.Row(
-                    spacing=6,
+                    spacing=4,
                     vertical_alignment="center",
                     controls=[
                         linna_otsing,
@@ -114,6 +136,52 @@ def main(page: ft.Page):
                 ),
             ],
         ),
+    )
+
+    emotsioon_sildid = ft.Row(spacing=4, wrap=True)
+
+    def uuenda_emotsioonid_ui():
+        emotsioon_sildid.controls = [
+            ft.TextButton(f"{e} ✕", on_click=lambda _, nimi=e: eemalda_emotsioon(nimi))
+            for e in valitud_emotsioonid
+        ]
+        emotsioon_valik.value = None
+        emotsioon_valik.disabled = len(valitud_emotsioonid) >= 3
+        page.update()
+
+    def lisa_emotsioon(e):
+        valik = e.control.value
+        if valik and valik not in valitud_emotsioonid and len(valitud_emotsioonid) < 3:
+            valitud_emotsioonid.append(valik)
+            uuenda_emotsioonid_ui()
+            varskenda_soovitusi()
+
+    def eemalda_emotsioon(nimi):
+        if nimi in valitud_emotsioonid:
+            valitud_emotsioonid.remove(nimi)
+            uuenda_emotsioonid_ui()
+            varskenda_soovitusi()
+
+    emotsioon_valik = ft.Dropdown(
+        hint_text="Vali emotsioon (kuni 3)...",
+        dense=True,
+        expand=True,
+        on_change=lisa_emotsioon,
+        options=[ft.dropdown.Option(e, e) for e in EMOTSIOONID.keys()],
+    )
+
+    emotsioonide_kontainer = ft.Container(
+        expand=1,
+        padding=ft.Padding(12, 8, 12, 8),
+        bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+        border_radius=8,
+        content=ft.Column(spacing=4, controls=[emotsioon_valik, emotsioon_sildid]),
+    )
+
+    poolitatud_banner = ft.Row(
+        spacing=10,
+        vertical_alignment="stretch",
+        controls=[ilma_kontainer, emotsioonide_kontainer],
     )
 
     # ==========================================
@@ -147,6 +215,7 @@ def main(page: ft.Page):
                 m_id = kirje["id"]
                 m_tyyp = kirje["media_type"]
                 staatus = kirje["status"]
+                hinne_txt = f"★ {int(kirje['rating'])}/10" if kirje["rating"] else "Hindamata"
 
                 peamine_rida = ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -164,7 +233,7 @@ def main(page: ft.Page):
                                     controls=[
                                         ft.Text(kirje["title"], weight=ft.FontWeight.BOLD, size=16),
                                         ft.Text(
-                                            f"Tüüp: {m_tyyp.upper()} | Olek: {staatus} | Hinne: ★ {kirje['rating']}",
+                                            f"Tüüp: {m_tyyp.upper()} | Olek: {staatus} | Hinne: {hinne_txt}",
                                             size=12,
                                             color=ft.Colors.LIGHT_BLUE_300 if staatus == "watching" else (
                                                 ft.Colors.GREEN_300 if staatus == "completed" else ft.Colors.GREY_400
@@ -178,6 +247,15 @@ def main(page: ft.Page):
                         ),
                         ft.Row(
                             controls=[
+                                ft.Dropdown(
+                                    label="Koondhinne" if m_tyyp in ("sari", "anime") else "Hinne",
+                                    width=120,
+                                    dense=True,
+                                    value=str(int(kirje["rating"])) if kirje["rating"] else "0",
+                                    options=[ft.dropdown.Option("0", "Hindamata")]
+                                    + [ft.dropdown.Option(str(i), f"★ {i}") for i in range(10, 0, -1)],
+                                    on_change=lambda e, item_id=m_id: vajuta_hinne(item_id, float(e.control.value)),
+                                ),
                                 ft.IconButton(
                                     icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
                                     tooltip="Märgi kõik vaadatuks",
@@ -248,11 +326,11 @@ def main(page: ft.Page):
                         content=ft.Container(
                             padding=8,
                             content=ft.ExpansionTile(
-                                        title=peamine_rida,
-                                        controls=alam_elemendid,
-                                        expanded=m_id in avatud_dropdownid,
-                                        on_change=lambda e, item_id=m_id: dropdowni_olek(e, item_id),
-                                    )
+                                title=peamine_rida,
+                                controls=alam_elemendid,
+                                expanded=m_id in avatud_dropdownid,
+                                on_change=lambda e, item_id=m_id: dropdowni_olek(e, item_id),
+                            ),
                         )
                     )
                 else:
@@ -276,10 +354,14 @@ def main(page: ft.Page):
         uuenda_meedia_staatust(meedia_id, uus_staatus)
         varskenda_nimekirja()
 
+    def vajuta_hinne(meedia_id, uus_hinne):
+        uuenda_meedia_hinnet(meedia_id, uus_hinne)
+        varskenda_nimekirja()
+
     def vajuta_kustuta(meedia_id):
         kustuta_meedia(meedia_id)
         varskenda_nimekirja()
-        
+
     avatud_dropdownid = set()
 
     def dropdowni_olek(e, item_id):
@@ -314,35 +396,91 @@ def main(page: ft.Page):
     )
 
     laadimis_indikaator = ft.ProgressBar(visible=False)
+    soovitused_pealkiri = ft.Text("Soovitused", size=15, weight=ft.FontWeight.W_600)
+    soovitused_rida = ft.Row(spacing=10, scroll=ft.ScrollMode.AUTO)
     otsingu_tulemused_kontainer = ft.Column(spacing=15, scroll=ft.ScrollMode.AUTO, expand=True)
 
     def vajuta_lisa_tmdb_kirje(teos: dict):
         """Lisab TMDB teose lokaalsesse andmebaasi koos reaalsete hooaegadega."""
         hooajad = None
-        if teos["media_type"] in ("sari", "anime"):
-            page.snack_bar = ft.SnackBar(ft.Text(f"Laen sarja '{teos['title']}' osade nimekirja..."))
-            page.snack_bar.open = True
-            page.update()
-            hooajad = lae_sarja_struktuur_tmdb(teos["tmdb_id"])
-
         try:
+            if teos["media_type"] in ("sari", "anime"):
+                page.snack_bar = ft.SnackBar(ft.Text(f"Laen sarja '{teos['title']}' osade nimekirja..."))
+                page.snack_bar.open = True
+                page.update()
+                hooajad = lae_sarja_struktuur_tmdb(teos["tmdb_id"])
+
             lisa_meedia(
                 pealkiri=teos["title"],
                 meedia_tyyp=teos["media_type"],
                 tmdb_id=teos["tmdb_id"],
                 poster_url=teos["poster_url"],
-                hinne=teos["rating"],
+                hinne=0.0,
                 staatus="plan_to_watch",
                 hooajad_info=hooajad,
             )
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' lisatud nimekirja!"))
             page.snack_bar.open = True
             varskenda_nimekirja()
-        except Exception:
+        except sqlite3.IntegrityError:
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' on juba sinu nimekirjas!"))
             page.snack_bar.open = True
             page.update()
-            
+        except Exception as e:
+            page.snack_bar = ft.SnackBar(ft.Text(f"Lisamisel tekkis viga: {e}"))
+            page.snack_bar.open = True
+            page.update()
+
+    def varskenda_soovitusi():
+        """Laeb ja kuvab 10 ilma-, kellaaja- ja emotsioonipõhist soovitust."""
+        soovitused_rida.controls.clear()
+        try:
+            pealkiri, soovitused = soovita_meediat_tmdb(hetke_ilm, valitud_emotsioonid, limit=10)
+            soovitused_pealkiri.value = pealkiri
+            soovitused_pealkiri.color = None
+            for teos in soovitused:
+                soovitused_rida.controls.append(
+                    ft.Card(
+                        content=ft.Container(
+                            width=145,
+                            padding=8,
+                            content=ft.Column(
+                                spacing=4,
+                                controls=[
+                                    ft.Image(
+                                        src=teos["poster_url"] or "https://via.placeholder.com/120x180?text=No+Poster",
+                                        width=129,
+                                        height=170,
+                                        fit="cover",
+                                        border_radius=4,
+                                    ),
+                                    ft.Text(
+                                        teos["title"],
+                                        size=12,
+                                        weight=ft.FontWeight.BOLD,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    ft.Text(
+                                        f"{teos['media_type'].upper()} | ★ {teos['rating']}",
+                                        size=11,
+                                        color=ft.Colors.GREY_400,
+                                    ),
+                                    ft.Button(
+                                        "Lisa",
+                                        icon=ft.Icons.ADD,
+                                        on_click=lambda _, t=teos: vajuta_lisa_tmdb_kirje(t),
+                                    ),
+                                ],
+                            ),
+                        )
+                    )
+                )
+        except Exception as e:
+            soovitused_pealkiri.value = f"Soovituste laadimine ebaõnnestus: {e}"
+            soovitused_pealkiri.color = ft.Colors.RED_400
+        page.update()
+
     def tee_tmdb_otsing(_):
         """Käivitab TMDB otsingu ja renderdab visuaalsed kaardid."""
         paring = otsingu_sisend.value.strip()
@@ -353,12 +491,21 @@ def main(page: ft.Page):
         otsingu_tulemused_kontainer.controls.clear()
         page.update()
 
-        tulemused = otsi_meediat_tmdb(paring)
+        try:
+            tulemused = otsi_meediat_tmdb(paring)
+        except Exception as e:
+            laadimis_indikaator.visible = False
+            otsingu_tulemused_kontainer.controls.append(
+                ft.Text(f"TMDB otsingu viga: {e}", color=ft.Colors.RED_400)
+            )
+            page.update()
+            return
+
         laadimis_indikaator.visible = False
 
         if not tulemused:
             otsingu_tulemused_kontainer.controls.append(
-                ft.Text("TMDB-st vasteid ei leitud. Kontrolli otsisõna või API võtit.", color=ft.Colors.GREY_400)
+                ft.Text("TMDB-st vasteid ei leitud.", color=ft.Colors.GREY_400)
             )
         else:
             for teos in tulemused:
@@ -428,6 +575,7 @@ def main(page: ft.Page):
 
     tab_otsing_sisu = ft.Column(
         controls=[
+            poolitatud_banner,
             ft.Row(
                 controls=[
                     otsingu_sisend,
@@ -435,6 +583,8 @@ def main(page: ft.Page):
                 ]
             ),
             laadimis_indikaator,
+            soovitused_pealkiri,
+            soovitused_rida,
             otsingu_tulemused_kontainer,
         ],
         expand=True,
@@ -479,13 +629,12 @@ def main(page: ft.Page):
                 vaadete_lüliti,
             ],
         ),
-        ilma_kontainer,
         ft.Divider(),
         tab_valitud_sisu,
     )
 
     varskenda_nimekirja()
-    uuenda_ilmavaadet()  # Laeb käivitusel kohe ilma
+    uuenda_ilmavaadet()  # Laeb käivitusel kohe ilma ja soovitused
 
 
 if __name__ == "__main__":

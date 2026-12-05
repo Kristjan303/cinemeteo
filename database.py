@@ -102,10 +102,7 @@ def lisa_meedia(pealkiri, meedia_tyyp, tmdb_id=None, poster_url=None, hinne=0.0,
         media_id = cursor.lastrowid
 
         # Kui tegu on sarja või animega ja struktuur anti kaasa (või genereerime vaikimisi Season 1)
-        if meedia_tyyp in ("sari", "anime"):
-            if not hooajad_info:
-                # Kui täpseid osi ei antud, loome näitena 1. hooaja 4 osaga testimiseks
-                hooajad_info = [{"season_number": 1, "episode_count": 4}]
+        if meedia_tyyp in ("sari", "anime") and hooajad_info:
 
             for h in hooajad_info:
                 s_num = h.get("season_number", 1)
@@ -267,3 +264,10 @@ def loe_meedia_nimekiri(staatus_filter=None, tyyp_filter=None):
         cursor = conn.cursor()
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
+
+def uuenda_meedia_hinnet(meedia_id, uus_hinne):
+    """Salvestab kasutaja antud hinde (sarja/anime puhul koondhinde)."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("UPDATE MediaItem SET rating = ? WHERE id = ?", (uus_hinne, meedia_id))
+        conn.commit()
