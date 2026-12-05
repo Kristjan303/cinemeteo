@@ -1,9 +1,10 @@
 """
 Projekti teema: CineMeteo - Ilmast sõltuv meediaplaneerija
-Autorid: Kristjan ja Karl Markus
+Autorid: Kristjan-Even Puusepp ja Karl Markus Vaher
 Allikad: Flet UI Docs (flet.dev), SQLite ametlik dokumentatsioon, TMDB API
 Kirjeldus: Rakenduse alguspunkt koos lokaalse andmebaasi ja TMDB reaalajas otsingu testimisega.
 """
+
 import sqlite3
 import flet as ft
 from database import (
@@ -138,44 +139,59 @@ def main(page: ft.Page):
         ),
     )
 
-    emotsioon_sildid = ft.Row(spacing=4, wrap=True)
-
-    def uuenda_emotsioonid_ui():
-        emotsioon_sildid.controls = [
-            ft.TextButton(f"{e} ✕", on_click=lambda _, nimi=e: eemalda_emotsioon(nimi))
-            for e in valitud_emotsioonid
-        ]
-        emotsioon_valik.value = None
-        emotsioon_valik.disabled = len(valitud_emotsioonid) >= 3
-        page.update()
-
-    def lisa_emotsioon(e):
-        valik = e.control.value
-        if valik and valik not in valitud_emotsioonid and len(valitud_emotsioonid) < 3:
-            valitud_emotsioonid.append(valik)
-            uuenda_emotsioonid_ui()
-            varskenda_soovitusi()
-
-    def eemalda_emotsioon(nimi):
-        if nimi in valitud_emotsioonid:
-            valitud_emotsioonid.remove(nimi)
-            uuenda_emotsioonid_ui()
-            varskenda_soovitusi()
-
-    emotsioon_valik = ft.Dropdown(
-        hint_text="Vali emotsioon (kuni 3)...",
-        dense=True,
-        expand=True,
-        on_select=lisa_emotsioon,
-        options=[ft.dropdown.Option(e, e) for e in EMOTSIOONID.keys()],
+    emotsioon_tekst = ft.Text(
+        "Vali emotsioonid (kuni 3)...",
+        size=14,
+        weight=ft.FontWeight.W_500,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
     )
+    emotsioon_loendur = ft.Text("Valitud: 0/3", size=12, color=ft.Colors.GREY_400)
 
-    emotsioonide_kontainer = ft.Container(  
+    def toggle_emotsioon(e, nimi):
+        if e.control.value:
+            if len(valitud_emotsioonid) >= 3:
+                e.control.value = False
+                page.update()
+                return
+            if nimi not in valitud_emotsioonid:
+                valitud_emotsioonid.append(nimi)
+        elif nimi in valitud_emotsioonid:
+            valitud_emotsioonid.remove(nimi)
+
+        emotsioon_tekst.value = (
+            ", ".join(valitud_emotsioonid) if valitud_emotsioonid else "Vali emotsioonid (kuni 3)..."
+        )
+        emotsioon_loendur.value = f"Valitud: {len(valitud_emotsioonid)}/3"
+        page.update()
+        varskenda_soovitusi()
+
+    emotsioonide_kontainer = ft.Container(
         expand=1,
         padding=ft.Padding(12, 8, 12, 8),
         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
         border_radius=8,
-        content=ft.Column(spacing=4, controls=[ft.Row(controls=[emotsioon_valik]), emotsioon_sildid]),
+        content=ft.PopupMenuButton(
+            tooltip="Vali kuni 3 emotsiooni",
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment="center",
+                controls=[
+                    ft.Column(spacing=1, expand=True, controls=[emotsioon_tekst, emotsioon_loendur]),
+                    ft.Icon(ft.Icons.ARROW_DROP_DOWN),
+                ],
+            ),
+            items=[
+                ft.PopupMenuItem(
+                    content=ft.Checkbox(
+                        label=emo,
+                        value=False,
+                        on_change=lambda ev, nimi=emo: toggle_emotsioon(ev, nimi),
+                    )
+                )
+                for emo in EMOTSIOONID.keys()
+            ],
+        ),
     )
 
     poolitatud_banner = ft.Row(
@@ -199,15 +215,14 @@ def main(page: ft.Page):
         ],
     )
 
-    nimekiri_kontainer = ft.Column(spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
-
     def varskenda_nimekirja():
         """Loeb andmebaasist kirjed ja renderdab nimekirja."""
-        nimekiri_kontainer.controls.clear()
         kirjed = loe_meedia_nimekiri(staatus_filter=filter_staatus.value)
 
+        nimekirja_kaardid = []
+
         if not kirjed:
-            nimekiri_kontainer.controls.append(
+            nimekirja_kaardid.append(
                 ft.Text("Ühtegi salvestatud kirjet ei leitud.", italic=True, color=ft.Colors.GREY_500)
             )
         else:
@@ -338,8 +353,31 @@ def main(page: ft.Page):
                         content=ft.Container(padding=12, content=peamine_rida)
                     )
 
-                nimekiri_kontainer.controls.append(kaardike)
+                nimekirja_kaardid.append(kaardike)
 
+        # Loome iga värskendusega uue Column-komponendi.
+        uus_kontainer = ft.Column(controls=nimekirja_kaardid, spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
+
+        # Asendame terve nimekirja vaate, mitte üksikud kaardid.
+        uus_nimekirja_vaade = ft.Column(
+            controls=[
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    controls=[
+                        ft.Text(
+                            "Minu salvestatud vaatamisjärg:",
+                            size=16,
+                            weight=ft.FontWeight.W_500,
+                        ),
+                        filter_staatus,
+                    ],
+                ),
+                uus_kontainer,
+            ],
+            expand=True,
+        )
+
+        tab_valitud_sisu.content = uus_nimekirja_vaade
         page.update()
 
     def vajuta_ep_toggle(episode_id, on_vaadatud):
@@ -372,20 +410,6 @@ def main(page: ft.Page):
 
     filter_staatus.on_select = lambda _: varskenda_nimekirja()
 
-    tab_nimekiri_sisu = ft.Column(
-        controls=[
-            ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    ft.Text("Minu salvestatud vaatamisjärg:", size=16, weight=ft.FontWeight.W_500),
-                    filter_staatus,
-                ],
-            ),
-            nimekiri_kontainer,
-        ],
-        expand=True,
-    )
-
     # ==========================================
     # 2. TAB: TMDB OTSING JA VISUAALNE TAGASISIDE
     # ==========================================
@@ -398,7 +422,7 @@ def main(page: ft.Page):
     laadimis_indikaator = ft.ProgressBar(visible=False)
     soovitused_pealkiri = ft.Text("Soovitused", size=15, weight=ft.FontWeight.W_600)
     soovitused_rida = ft.Row(spacing=10, scroll=ft.ScrollMode.AUTO)
-    otsingu_tulemused_kontainer = ft.Column(spacing=15, scroll=ft.ScrollMode.AUTO, expand=True)
+    otsingu_tulemused_kontainer = ft.Column(spacing=15)
 
     def vajuta_lisa_tmdb_kirje(teos: dict):
         """Lisab TMDB teose lokaalsesse andmebaasi koos reaalsete hooaegadega."""
@@ -421,7 +445,9 @@ def main(page: ft.Page):
             )
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' lisatud nimekirja!"))
             page.snack_bar.open = True
-            varskenda_nimekirja()
+            if "nimekiri" in vaadete_lüliti.selected:
+                varskenda_nimekirja()
+            page.update()
         except sqlite3.IntegrityError:
             page.snack_bar = ft.SnackBar(ft.Text(f"'{teos['title']}' on juba sinu nimekirjas!"))
             page.snack_bar.open = True
@@ -583,21 +609,29 @@ def main(page: ft.Page):
                 ]
             ),
             laadimis_indikaator,
-            soovitused_pealkiri,
-            soovitused_rida,
-            otsingu_tulemused_kontainer,
+            ft.Container(
+                expand=True,
+                content=ft.Column(
+                    controls=[
+                        soovitused_pealkiri,
+                        soovitused_rida,
+                        otsingu_tulemused_kontainer,
+                    ],
+                    spacing=12,
+                    scroll=ft.ScrollMode.AUTO,
+                ),
+            ),
         ],
         expand=True,
     )
 
     # --- PÕHILEHE VAATED JA VAATEVAHETUS ---
-    tab_valitud_sisu = ft.Container(content=tab_nimekiri_sisu, expand=True)
+    tab_valitud_sisu = ft.Container(expand=True)
 
     def vaheta_vaade(e):
         """Vahetab aktiivset vaadet SegmentedButtoni valiku järgi."""
         valik = e.control.selected or []
         if "nimekiri" in valik:
-            tab_valitud_sisu.content = tab_nimekiri_sisu
             varskenda_nimekirja()
         elif "otsing" in valik:
             tab_valitud_sisu.content = tab_otsing_sisu
