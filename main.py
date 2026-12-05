@@ -166,21 +166,21 @@ def main(page: ft.Page):
         hint_text="Vali emotsioon (kuni 3)...",
         dense=True,
         expand=True,
-        on_change=lisa_emotsioon,
+        on_select=lisa_emotsioon,
         options=[ft.dropdown.Option(e, e) for e in EMOTSIOONID.keys()],
     )
 
-    emotsioonide_kontainer = ft.Container(
+    emotsioonide_kontainer = ft.Container(  
         expand=1,
         padding=ft.Padding(12, 8, 12, 8),
         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
         border_radius=8,
-        content=ft.Column(spacing=4, controls=[emotsioon_valik, emotsioon_sildid]),
+        content=ft.Column(spacing=4, controls=[ft.Row(controls=[emotsioon_valik]), emotsioon_sildid]),
     )
 
     poolitatud_banner = ft.Row(
         spacing=10,
-        vertical_alignment="stretch",
+        vertical_alignment="start",
         controls=[ilma_kontainer, emotsioonide_kontainer],
     )
 
@@ -254,7 +254,7 @@ def main(page: ft.Page):
                                     value=str(int(kirje["rating"])) if kirje["rating"] else "0",
                                     options=[ft.dropdown.Option("0", "Hindamata")]
                                     + [ft.dropdown.Option(str(i), f"★ {i}") for i in range(10, 0, -1)],
-                                    on_change=lambda e, item_id=m_id: vajuta_hinne(item_id, float(e.control.value)),
+                                    on_select=lambda e, item_id=m_id: vajuta_hinne(item_id, float(e.control.value)),
                                 ),
                                 ft.IconButton(
                                     icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
@@ -370,7 +370,7 @@ def main(page: ft.Page):
         else:
             avatud_dropdownid.discard(item_id)
 
-    filter_staatus.on_change = lambda _: varskenda_nimekirja()
+    filter_staatus.on_select = lambda _: varskenda_nimekirja()
 
     tab_nimekiri_sisu = ft.Column(
         controls=[
@@ -604,7 +604,7 @@ def main(page: ft.Page):
         page.update()
 
     vaadete_lüliti = ft.SegmentedButton(
-        selected=["nimekiri"],  # NB! list ['...'], MITTE hulk {'...'}
+        selected=["nimekiri"],  # list ['...'], MITTE hulk {'...'}
         allow_multiple_selection=False,
         on_change=vaheta_vaade,
         segments=[
