@@ -6,6 +6,7 @@ Kirjeldus: Rakenduse alguspunkt koos lokaalse andmebaasi ja TMDB reaalajas otsin
 """
 
 import sqlite3
+import threading
 import flet as ft
 from database import (
     init_db,
@@ -20,7 +21,8 @@ from database import (
 )
 from services.tmdb import otsi_meediat_tmdb, lae_sarja_struktuur_tmdb, EMOTSIOONID, soovita_meediat_tmdb
 from services.weather import loe_ilmastik
-
+from google import genai
+client = genai.Client()
 
 def main(page: ft.Page):
     """Käivitab Flet kasutajaliidese ja juhib ekraanide olekuid."""
@@ -422,6 +424,7 @@ def main(page: ft.Page):
     laadimis_indikaator = ft.ProgressBar(visible=False)
     soovitused_pealkiri = ft.Text("Soovitused", size=15, weight=ft.FontWeight.W_600)
     soovitused_rida = ft.Row(spacing=10, scroll=ft.ScrollMode.AUTO)
+    soovitused_AI_seletus = ft.Text("", size=12, weight=ft.FontWeight.W_500)
     otsingu_tulemused_kontainer = ft.Column(spacing=15)
 
     def vajuta_lisa_tmdb_kirje(teos: dict):
@@ -506,6 +509,49 @@ def main(page: ft.Page):
             soovitused_pealkiri.value = f"Soovituste laadimine ebaõnnestus: {e}"
             soovitused_pealkiri.color = ft.Colors.RED_400
         page.update()
+
+    ai_laadimis_ring = ft.ProgressRing(visible=False)
+
+    def soovita_AI_selgitus():
+        """Käivitab Gemini AI interaktsiooni ja kuvab selgituse, miks soovitus tehti."""
+        if not hetke_ilm:
+            soovitused_AI_seletus.value = "Ilmaandmed puuduvad, ei saa AI selgitust genereerida."
+            page.update()
+            return
+
+        ilm_tekst = f"{hetke_ilm['city']}: {hetke_ilm['temp']}°C, {hetke_ilm['condition']}, Tuul: {hetke_ilm['wind_speed']} m/s, Aeg: {hetke_ilm['day_night'].capitalize()}"
+        emotsioonid_str = ", ".join(valitud_emotsioonid) if valitud_emotsioonid else "Puuduvad"
+        soovitud_teosed = [c.content.content.controls[1].value for c in soovitused_rida.controls if isinstance(c, ft.Card)]
+
+        input_text = (
+            f"Praegune ilm: {ilm_tekst}\n"
+            f"Kasutaja meeleolu: {emotsioonid_str}\n"
+            f"Soovituste põhjal: {soovitused_pealkiri.value}\n"
+            f"Soovitatud teosed: {', '.join(soovitud_teosed) if soovitud_teosed else 'Puuduvad'}\n"
+            "Kirjuta lühike selgitus, miks need soovitused sobivad."
+        )
+
+        soovitused_AI_seletus.value = "AI genereerib vastuse..."
+        ai_laadimis_ring.visible = True
+        page.update()
+
+        def taustatöö_ai_selgitus():
+            try:
+                interaction = client.interactions.create(
+                    model="gemini-3.5-flash-lite",
+                    input=input_text,
+                    generation_config={
+                        "thinking_level": "minimal",
+                    },
+                )
+                soovitused_AI_seletus.value = interaction.output_text or "AI ei andnud selgitust."
+            except Exception as e:
+                soovitused_AI_seletus.value = f"AI selgituse genereerimine ebaõnnestus: {e}"
+
+            ai_laadimis_ring.visible = False
+            page.update()
+
+        threading.Thread(target=taustatöö_ai_selgitus, daemon=True).start()
 
     def tee_tmdb_otsing(_):
         """Käivitab TMDB otsingu ja renderdab visuaalsed kaardid."""
@@ -614,6 +660,9 @@ def main(page: ft.Page):
                 content=ft.Column(
                     controls=[
                         soovitused_pealkiri,
+                        soovitused_AI_seletus,
+                        ai_laadimis_ring,
+                        ft.Button("Genereeri AI selgitus", on_click=lambda _: soovita_AI_selgitus()),
                         soovitused_rida,
                         otsingu_tulemused_kontainer,
                     ],
